@@ -1,0 +1,1 @@
+gunicorn voice_assistant:app

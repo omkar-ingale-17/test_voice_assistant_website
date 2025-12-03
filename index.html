@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Voice Assistant</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <div class="speech-box" id="speech-text">Listening...</div>
+    
+    <div class="wave-container" id="wave-container"></div>
+    
+    <div class="mic-wrapper">
+        <div class="mic-box outer-box"></div>
+        <div class="mic-box inner-box" id="mic-box"></div>
+        <button id="listen-btn" class="mic-button">🎤</button>
+    </div>  
+    
+    <script>
+        // Add at the top of your script
+        let isAssistantSpeaking = false;
+        // Initialize Speech Recognition
+        window.SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        const recognition = new SpeechRecognition();
+        recognition.continuous = true;
+        recognition.interimResults = true;
+        recognition.lang = 'en-US';
+
+        const speechBox = document.getElementById("speech-text");
+        let conversationHistory = "";
+
+        recognition.onresult = (event) => {
+            let transcript = "";
+            
+            for (let i = event.resultIndex; i < event.results.length; i++) {
+                if (event.results[i].isFinal) {
+                    transcript += event.results[i][0].transcript;
+                }
+            }
+            
+            if (transcript.trim() !== "") {
+                console.log("Heard:", transcript);
+                
+                const lowerTranscript = transcript.toLowerCase().trim();
+                
+                // ✅ ONLY check for "janu" or "cypher" wake words
+                if (lowerTranscript.includes("janu") || lowerTranscript.includes("cypher")) {
+                    
+                    // Remove ONLY wake words from query
+                    let cleanQuery = lowerTranscript
+                        .replace(/\bjanu\b/g, "")  // Remove whole word "janu"
+                        .replace(/\bcypher\b/g, "") // Remove whole word "cypher"
+                        .replace(/\s+/g, ' ')      // Remove extra spaces
+                        .trim();
+                    
+                    // If nothing left after removing wake word
+                    if (!cleanQuery) {
+                        cleanQuery = "hello"; // Default response for just wake word
+                    }
+                    
+                    console.log("Processing query:", cleanQuery);
+                    sendToBackend(cleanQuery);
+                    
+                } else {
+                    // If no wake word detected, ignore the speech
+                    console.log("Ignored (no wake word):", lowerTranscript);
+                    
+                    // Show "Listening..." in the speech box
+                    let speechBox = document.getElementById("speech-text");
+                    if (speechBox.innerHTML === "Listening...") {
+                        speechBox.innerHTML += `<br><em>Heard: "${lowerTranscript}" (waiting for wake word)</em>`;
+                    }
+                }
+            }
+        };
+        function sendToBackend(userInput) {
+            // Prevent processing if assistant is speaking
+            if (isAssistantSpeaking) {
+                console.log("Ignoring input - assistant is speaking");
+                return;
+            }
+            
+            let speechBox = document.getElementById("speech-text");
+            let currentHTML = speechBox.innerHTML;
+            
+            // Show user query
+            currentHTML += `<strong>User:</strong> ${userInput}<br>`;
+            speechBox.innerHTML = currentHTML;
+            speechBox.scrollTop = speechBox.scrollHeight;
+            
+            // Stop voice recognition temporarily to prevent picking up TTS
+            if (recognition && recognition.continuous) {
+                try {
+                    recognition.stop();
+                } catch (e) {
+                    console.log("Already stopped");
+                }
+            }
+            
+            // Set flag to prevent processing assistant's own speech
+            isAssistantSpeaking = true;
+            
+            fetch("https://voice-ai-assistant.onrender.com/process", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify({ text: userInput })
+            })
+            .then(response => response.json())
+            .then(data => {
+                let assistantResponse = data.response;
+                currentHTML += `<strong>Assistant:</strong> ${assistantResponse}<br>`;
+                speechBox.innerHTML = currentHTML;
+                speechBox.scrollTop = speechBox.scrollHeight;
+                
+                // Calculate wait time based on actual response or use default
+                const waitTime = data.audio_duration ? data.audio_duration * 1000 : 3000;
+                
+                console.log(`Waiting ${waitTime}ms before restarting recognition`);
+                
+                // Restart recognition after audio playback
+                setTimeout(() => {
+                    isAssistantSpeaking = false;
+                    startRecognition();
+                }, waitTime);
+                
+            })
+            .catch(error => {
+                console.error("Error:", error);
+                currentHTML += `<strong>Error:</strong> Could not connect to server<br>`;
+                speechBox.innerHTML = currentHTML;
+                isAssistantSpeaking = false;
+                startRecognition();
+            });
+        }
+
+        // Add this helper function
+        function startRecognition() {
+            if (!isAssistantSpeaking) {
+                try {
+                    if (recognition && recognition.continuous) {
+                        recognition.start();
+                        console.log("Restarted continuous listening");
+                    }
+                } catch (e) {
+                    console.log("Recognition already active:", e);
+                    // Try again after a short delay
+                    setTimeout(startRecognition, 1000);
+                }
+            }
+        }
+
+        function playAudio(audioUrl) {
+            if (audioUrl) {
+                const audio = new Audio(`http://127.0.0.1:5000${audioUrl}`);
+                audio.play().catch(error => {
+                    console.error("Audio playback failed:", error);
+                });
+            }
+        }
+        // Function to generate responsive waves
+        function generateWaves() {
+            const waveContainer = document.getElementById("wave-container");
+            waveContainer.innerHTML = ""; // ✅ Clear old waves
+
+            let totalWaves = Math.floor(window.innerWidth / 5); // ✅ Adjust waves based on screen width
+
+            for (let i = 0; i < totalWaves; i++) {
+                let span = document.createElement("span");
+                span.className = "wave";
+                span.style.background = i % 2 === 0 ? "white" : "lightblue";
+                waveContainer.appendChild(span);
+            }
+
+            waves = document.querySelectorAll(".wave"); // ✅ Update the waves list
+        }
+
+        // ✅ Regenerate waves when window resizes
+        window.addEventListener("resize", generateWaves);
+        document.addEventListener("DOMContentLoaded", generateWaves);
+
+        const micButton = document.getElementById("listen-btn");
+        const micBox = document.getElementById("mic-box");
+
+        let audioContext, analyser, microphone, dataArray, waves, animateWavesLoop;
+
+        function startListening() {
+            navigator.mediaDevices.getUserMedia({ audio: true })
+                .then(stream => {
+                    audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                    analyser = audioContext.createAnalyser();
+                    analyser.fftSize = 128;
+                    dataArray = new Uint8Array(analyser.frequencyBinCount);
+                    microphone = audioContext.createMediaStreamSource(stream);
+                    microphone.connect(analyser);
+        
+                    micButton.classList.add("listening");
+                    micBox.classList.add("spinning");
+                    document.querySelector(".outer-box").classList.add("spinning"); // ✅ Start spinning outer box
+        
+                    waves = document.querySelectorAll(".wave");
+                    animateWaves();
+        
+                    recognition.start();
+                })
+                .catch(err => {
+                    console.error("Error accessing microphone:", err);
+                    alert("Microphone access is required for the voice assistant to function.");
+                });
+        }
+        
+
+        function animateWaves() {
+            function renderFrame() {
+                analyser.getByteFrequencyData(dataArray);
+                let centerIndex = Math.floor(waves.length / 2);
+
+                waves.forEach((wave, index) => {
+                    let frequencyIndex = Math.floor(index / waves.length * dataArray.length);
+                    let frequencyValue = dataArray[frequencyIndex] / 20;
+                    let distanceFromCenter = Math.abs(index - centerIndex);
+                    let scalingFactor = 1 - (distanceFromCenter / centerIndex);
+                    let scale = 1 + frequencyValue * 2 * scalingFactor;
+                    wave.style.transform = `scaleY(${scale})`;
+                });
+
+                animateWavesLoop = requestAnimationFrame(renderFrame);
+            }
+            renderFrame();
+        }
+
+        // ✅ Handle minimizing and restoring the window
+        document.addEventListener("visibilitychange", () => {
+            if (document.hidden) {
+                cancelAnimationFrame(animateWavesLoop);
+            } else {
+                animateWaves();
+            }
+        });
+
+        micButton.addEventListener("click", () => {
+            if (!audioContext || audioContext.state === "closed") {
+                startListening();
+            } else {
+                // Don't completely stop, just pause
+                audioContext.suspend();
+                micButton.classList.remove("listening");
+                micBox.classList.remove("spinning");
+                document.querySelector(".outer-box").classList.remove("spinning");
+                
+                // Pause recognition but keep it ready
+                if (recognition && recognition.continuous) {
+                    recognition.stop();
+                }
+            }
+        });
+        recognition.onerror = (event) => {
+            console.error("Speech recognition error:", event.error);
+            
+            // Restart recognition on error (except "no-speech" error)
+            if (event.error !== 'no-speech') {
+                setTimeout(() => {
+                    if (!isAssistantSpeaking) {
+                        try {
+                            recognition.start();
+                        } catch (e) {
+                            console.log("Failed to restart after error:", e);
+                        }
+                    }
+                }, 1000);
+            }
+        };
+
+        recognition.onend = () => {
+            console.log("Recognition ended");
+            // Auto-restart if not speaking
+            if (!isAssistantSpeaking) {
+                setTimeout(() => {
+                    try {
+                        recognition.start();
+                        console.log("Auto-restarted recognition");
+                    } catch (e) {
+                        console.log("Auto-restart failed:", e);
+                    }
+                }, 500);
+            }
+        };
+        
+    </script>
+
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background: url('https://img.freepik.com/premium-vector/voice-assistant-concept-voice-sound-recognition-equalizer-wave-flow-background-personal-assistant-voice-recognition-concept-gradient-vector-sound-wave-vector-illustration_208588-3481.jpg?w=826') no-repeat center center fixed;
+            background-size: cover;
+            margin: 0;
+            padding: 0;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            width: 100vw;
+            height: 100vh;
+            overflow: hidden;
+        }
+
+        .speech-box {
+            position: absolute;
+            top: 20px;
+            width: 80%;
+            min-height: 60px;
+            max-height: 150px;
+        }
+
+        .speech-box p {
+            margin: 0;
+            padding: 10px;
+            margin: 0;
+            padding: 0;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            overflow: hidden;
+        }
+        
+        .speech-box {
+            position: absolute;
+            top: 20px;
+            width: 80%;
+            min-height: 60px;
+            max-height: 150px;
+            padding: 10px;
+            text-align: left;
+            background: rgba(255, 255, 255, 0.2);
+            border-radius: 10px;
+            font-size: 18px;
+            border: 2px solid cyan;
+            box-shadow: 0 0 10px cyan;
+            overflow-y: auto;
+            word-wrap: break-word;
+        }
+        
+        .wave-container {
+            position: absolute;
+            width: 100vw;
+            height: 70vh;
+            overflow: hidden;
+            top: 60vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            flex-wrap: nowrap;
+        }
+
+        .wave {
+            width:3px;
+            height: 5px;
+            border-radius: 5px;
+            margin: 1px;
+            transition: transform 0.02s linear; /* ✅ Faster reaction */
+            transform-origin: center bottom;
+            background: linear-gradient(to top, cyan, blue);
+            
+            /* ✅ Enable GPU acceleration for smooth movement */
+            will-change: transform, box-shadow;
+            
+            /* ✅ Apply a subtle default glow instead of changing on every frame */
+            box-shadow: 0 0 8px rgba(0, 255, 255, 0.5);
+        }
+        
+        /* ✅ Keep glow animation but slow it down to reduce performance issues */
+        @keyframes glowEffect {
+            0% {
+                box-shadow: 0 0 5px rgba(0, 255, 255, 0.3), 0 0 10px rgba(0, 191, 255, 0.2);
+            }
+            100% {
+                box-shadow: 0 0 12px rgba(0, 255, 255, 0.7), 0 0 25px rgba(0, 191, 255, 0.5);
+            }
+        }
+        
+        .wave.glowing {
+            animation: glowEffect 1.5s infinite alternate ease-in-out;
+        }        
+        
+        .mic-wrapper {
+            position: absolute;
+            bottom: 10vh; /* ✅ Adjusts mic position based on screen size */
+            left: 50%;
+            transform: translate(-50%, 50%);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+        
+        .mic-box {
+            position: absolute;
+            width: 12vw; /* ✅ Scales with screen width */
+            height: 12vw;
+            max-width: 120px; /* ✅ Prevents it from getting too big */
+            max-height: 120px;
+            border: 3px solid white;
+            border-radius: 15px;
+            box-shadow: 0 0 10px rgba(255, 255, 255, 0.5);
+            transition: transform 0.3s ease-in-out;
+        }
+        
+        .outer-box {
+            width: 14vw; /* ✅ Scales with screen width */
+            height: 14vw;
+            max-width: 140px;
+            max-height: 140px;
+            position: absolute;
+            border: 3px solid white;
+            border-radius: 15px;
+            box-shadow: 0 0 10px rgba(255, 255, 255, 0.5);
+            transition: transform 0.3s ease-in-out;
+        }
+        
+        /* ✅ Spinning animation for both outer box and mic box */
+@keyframes spin {
+    from {
+        transform: rotate(0deg);
+    }
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+/* ✅ Apply animation when mic is active */
+.outer-box.spinning {
+    animation: spin 3s linear infinite;
+}
+
+.inner-box.spinning {
+    animation: spin 3s linear infinite reverse; /* ✅ Spins in the opposite direction */
+}
+    .mic-button {
+            position: relative;
+            width: 10vw; /* ✅ Mic button scales with screen */
+            height: 10vw;
+            max-width: 100px;
+            max-height: 100px;
+            background: radial-gradient(circle, rgba(255,255,255,1) 0%, rgba(255,255,255,0.5) 100%);
+            border: 3px solid white;
+            border-radius: 15px;
+            box-shadow: 0 0 10px rgba(255, 255, 255, 0.5);}
+
+        .mic-button {
+            position: relative;
+            width: 10vw; /* ✅ Mic button scales with screen */
+            height: 10vw;
+            max-width: 100px;
+            max-height: 100px;
+            background: radial-gradient(circle, #0078D7, #004C99);
+            border: none;
+            border-radius: 50%;
+            color: white;
+            font-size: 3vw; /* ✅ Ensures icon scales properly */
+            cursor: pointer;
+            box-shadow: 0 0 15px rgba(0, 120, 215, 0.8), 0 0 30px rgba(0, 120, 215, 0.5);
+            transition: transform 0.2s ease-in-out, box-shadow 0.3s ease-in-out;
+            z-index: 10;
+        }
+        
+        /* ✅ Ensure sizes adjust on very small screens */
+        @media (max-width: 500px) {
+            .mic-box, .outer-box {
+                width: 15vw;
+                height: 15vw;
+            }
+            .mic-button {
+                width: 12vw;
+                height: 12vw;
+                font-size: 4vw;
+            }
+        }
+    </style>
+</body>
+</html>
